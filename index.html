@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>The Gilded Mound</title>
+<style>
+  *{box-sizing:border-box} html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#071119;color:#f3ebcf;font-family:Georgia,"Times New Roman",serif}
+  canvas{display:block;width:100vw;height:100vh;image-rendering:auto}
+  #hud{position:fixed;left:18px;top:14px;z-index:5;pointer-events:none;text-shadow:0 2px 3px #000}
+  #title{font-size:15px;color:#e7cf83;letter-spacing:3px;text-transform:uppercase}
+  #stats{display:flex;gap:14px;margin-top:8px;font-family:system-ui,sans-serif;font-size:13px}
+  .heart{color:#dd5a63;font-size:20px}.key{color:#f1c85b}.bossbar{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);width:min(420px,58vw);display:none;z-index:5;text-align:center}
+  #bossLabel{font-size:12px;letter-spacing:3px;text-transform:uppercase;margin-bottom:5px;text-shadow:0 2px #000}.bar{height:10px;border:2px solid #0b1214;background:#30151a;box-shadow:0 2px 8px #000}#bossFill{height:100%;width:100%;background:linear-gradient(90deg,#9e3138,#e06668)}
+  #message{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:6;text-align:center;text-shadow:0 3px 12px #000;pointer-events:none;opacity:0;transition:opacity .25s}
+  #message.show{opacity:1}#message h1{font-size:clamp(28px,5vw,62px);margin:0;color:#f1dc9a;letter-spacing:6px}#message p{font-family:system-ui,sans-serif;color:#cfcbb8}
+  #touch{position:fixed;inset:0;z-index:4;pointer-events:none}.pad{position:absolute;bottom:24px;width:150px;height:150px;pointer-events:auto;display:none}.pad .stick{position:absolute;width:58px;height:58px;border:2px solid rgba(238,215,154,.38);border-radius:50%;left:46px;top:46px;background:rgba(16,29,31,.28);backdrop-filter:blur(2px)}
+  #dpad{left:20px}#action{right:24px;width:86px;height:86px;bottom:40px;border:2px solid rgba(238,215,154,.38);border-radius:50%;pointer-events:auto;background:rgba(16,29,31,.28);display:none;align-items:center;justify-content:center;font-family:system-ui,sans-serif;font-weight:bold;color:#e6d69e}
+  @media(pointer:coarse),(max-width:760px){.pad{display:block}#action{display:flex}.bossbar{bottom:130px}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><div id="title">The Gilded Mound</div><div id="stats"><span class="heart" id="hp">♥ ♥ ♥</span><span class="key" id="keys">◆ 0</span></div></div>
+<div class="bossbar" id="bossbar"><div id="bossLabel">The Bulb King</div><div class="bar"><div id="bossFill"></div></div></div>
+<div id="message"><h1 id="msgTitle">THE GILDED MOUND</h1><p id="msgText">Find the key. Defeat the Bulb King.</p></div>
+<div id="touch"><div id="dpad" class="pad"><div class="stick" id="stick"></div></div><div id="action">SLASH</div></div>
+<script>
+const canvas=document.getElementById('c'),ctx=canvas.getContext('2d');
+let W,H,dpr,scale,ox,oy; const world={w:960,h:540};
+function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=W*dpr;canvas.height=H*dpr;canvas.style.width=W+'px';canvas.style.height=H+'px';scale=Math.min(W/world.w,H/world.h);ox=(W-world.w*scale)/2;oy=(H-world.h*scale)/2}
+addEventListener('resize',resize);resize();
+const keys={};addEventListener('keydown',e=>{keys[e.key.toLower?e.key.toLower():e.key]=true;if(e.key===' '||e.key==='x'||e.key==='X')attack()});addEventListener('keyup',e=>keys[e.key.toLower?e.key.toLower():e.key]=false);
+let player={x:160,y:270,r:14,hp:3,facing:1,inv:0,attack:0,attackCd:0,hasKey:false};
+let keyItem={x:390,y:275,r:13,taken:false};
+let boss={x:790,y:270,r:58,hp:12,maxHp:12,active:false,dead:false,hit:0,phase:0,shoot:0};
+let shots=[],particles=[],slashes=[],started=false,win=false,gameOver=false,t=0;
+const obstacles=[{x:0,y:0,w:960,h:45},{x:0,y:495,w:960,h:45},{x:0,y:45,w:45,h:450},{x:915,y:45,w:45,h:450},{x:265,y:45,w:28,h:150},{x:265,y:345,w:28,h:150},{x:475,y:170,w:28,h:200},{x:640,y:45,w:28,h:150},{x:640,y:345,w:28,h:150}];
+function solid(x,y,r=12){if(x-r<45||x+r>915||y-r<45||y+r>495)return true;return obstacles.some(o=>x+r>o.x&&x-r<o.x+o.w&&y+r>o.y&&y-r<o.y+o.h)}
+function attack(){if(!started||gameOver||win)return;if(player.attackCd<=0){player.attack=.16;player.attackCd=.34;slashes.push({x:player.x+player.facing*28,y:player.y,dir:player.facing,life:.16})}}
+function heartImpact(x,y,n=8,col='#f2c46f'){for(let i=0;i<n;i++){let a=Math.random()*Math.PI*2,s=40+Math.random()*120;particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:.5+Math.random()*2,col})}}
+function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
+function update(dt){t+=dt;if(!started){return}if(gameOver||win)return;
+  if(player.inv>0)player.inv-=dt;if(player.attack>0)player.attack-=dt;if(player.attackCd>0)player.attackCd-=dt;
+  let mx=(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0),my=(keys.s||keys.arrowdown?1:0)-(keys.w||keys.arrowup?1:0);
+  if(touchMove.x||touchMove.y){mx=touchMove.x;my=touchMove.y}let l=Math.hypot(mx,my)||1;mx/=l;my/=l;if(mx){player.facing=Math.sign(mx)}
+  let nx=player.x+mx*170*dt,ny=player.y+my*170*dt;if(!solid(nx,player.y,player.r))player.x=nx;if(!solid(player.x,ny,player.r))player.y=ny;
+  if(!keyItem.taken&&dist(player,keyItem)<32){keyItem.taken=true;player.hasKey=true;heartImpact(keyItem.x,keyItem.y,18,'#f1cf62')}
+  if(!boss.dead&&player.x>650&&!boss.active&&player.hasKey){boss.active=true;document.getElementById('bossbar').style.display='block'}
+  if(!boss.dead&&dist(player,boss)<boss.r+player.r&&boss.active&&player.inv<=0){player.hp--;player.inv=1.2;heartImpact(player.x,player.y,12,'#ed6e73');player.x-=Math.sign(player.x-boss.x)*35;player.y-=Math.sign(player.y-boss.y)*35;if(player.hp<=0){gameOver=true;showMessage('YOU FELL','Press R to return')}}
+  if(player.attack>0&&boss.active&&!boss.dead){let dx=(boss.x-player.x)*player.facing;if(Math.abs(boss.y-player.y)<80&&dx>0&&dx<90&&dist(player,boss)<100){if(boss.hit<=0){boss.hp--;boss.hit=.25;heartImpact(boss.x,boss.y,7,'#f3bc65');if(boss.hp<=0){boss.dead=true;boss.active=false;win=true;document.getElementById('bossbar').style.display='none';heartImpact(boss.x,boss.y,35,'#e8d06f');showMessage('THE BULB KING FALLS','You have escaped the Gilded Mound')}}}}
+  if(boss.hit>0)boss.hit-=dt;if(boss.active&&!boss.dead){boss.phase+=dt;boss.shoot-=dt;let ang=Math.atan2(player.y-boss.y,player.x-boss.x);boss.x+=Math.cos(ang)*-0.25;boss.y+=Math.sin(ang)*.25;boss.r=58+Math.sin(boss.phase*3)*3;if(boss.shoot<=0){boss.shoot=boss.hp>6?1.15:.72;let count=boss.hp>6?3:5;for(let i=0;i<count;i++){let a=ang+(i-(count-1)/2)*.22,s=150+Math.random()*35;shots.push({x:boss.x,y:boss.y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,r:7,life:5})}}}
+  for(let i=shots.length-1;i>=0;i--){let s=shots[i];s.x+=s.vx*dt;s.y+=s.vy*dt;s.life-=dt;if(solid(s.x,s.y,s.r))s.life=0;if(player.inv<=0&&dist(s,player)<s.r+player.r){player.hp--;player.inv=1.2;s.life=0;heartImpact(player.x,player.y,10,'#ed6e73');if(player.hp<=0){gameOver=true;showMessage('YOU FELL','Press R to return')}}if(s.life<=0)shots.splice(i,1)}
+  for(let i=particles.length-1;i>=0;i--){let p=particles[i];p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=.97;p.vy*=.97;p.life-=dt;if(p.life<=0)particles.splice(i,1)}
+  if(keys.r&&gameOver){location.reload()} document.getElementById('bossFill').style.width=(boss.hp/boss.maxHp*100)+'%';document.getElementById('hp').textContent='♥ '.repeat(Math.max(0,player.hp)).trim()||'—';document.getElementById('keys').textContent='◆ '+(player.hasKey?1:0);
+}
+function roundedRect(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r)}
+function draw(){ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);ctx.fillStyle='#071119';ctx.fillRect(0,0,W,H);ctx.translate(ox,oy);ctx.scale(scale,scale);
+  let bg=ctx.createRadialGradient(480,270,50,480,270,500);bg.addColorStop(0,'#26372f');bg.addColorStop(.7,'#15251f');bg.addColorStop(1,'#091417');ctx.fillStyle=bg;ctx.fillRect(45,45,870,450);
+  ctx.strokeStyle='#2f483b';ctx.lineWidth=1;for(let x=55;x<915;x+=30){for(let y=55;y<495;y+=30){ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+18,y);ctx.stroke();ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x,y+18);ctx.stroke()}}
+  // stone walls
+  ctx.fillStyle='#4a5141';ctx.fillRect(0,0,960,45);ctx.fillRect(0,495,960,45);ctx.fillRect(0,45,45,450);ctx.fillRect(915,45,45,450);
+  ctx.fillStyle='#69705a';for(let y=8;y<38;y+=14){for(let x=(y%28?8:28);x<952;x+=44){ctx.fillRect(x,y,40,10)}}for(let x=8;x<952;x+=44){ctx.fillStyle='#5d6652';ctx.fillRect(x,502,40,10)}
+  ctx.fillStyle='#6f7158';for(let o of obstacles){ctx.fillRect(o.x,o.y,o.w,o.h);ctx.strokeStyle='#9a9874';ctx.lineWidth=2;ctx.strokeRect(o.x+4,o.y+4,o.w-8,o.h-8)}
+  // door
+  ctx.fillStyle='#181b18';ctx.fillRect(918,230,42,80);ctx.fillStyle=player.hasKey?'#b49b55':'#3a3127';ctx.fillRect(930,238,30,64);ctx.fillStyle='#151713';ctx.beginPath();ctx.arc(945,270,16,0,Math.PI*2);ctx.fill();
+  // rug/altar
+  ctx.fillStyle='#5b2829';ctx.fillRect(188,225,72,90);ctx.strokeStyle='#b47d58';ctx.lineWidth=5;ctx.strokeRect(202,239,44,62);ctx.beginPath();ctx.moveTo(224,239);ctx.lineTo(224,301);ctx.stroke();
+  if(!keyItem.taken){ctx.save();ctx.translate(keyItem.x,keyItem.y+Math.sin(t*3)*3);ctx.shadowBlur=18;ctx.shadowColor='#e4bd58';ctx.fillStyle='#f1ce67';ctx.beginPath();ctx.arc(-7,3,7,0,Math.PI*2);ctx.fill();ctx.fillRect(-1,-1,22,5);ctx.fillRect(13,4,5,10);ctx.fillRect(20,4,4,7);ctx.restore()}
+  // player
+  ctx.save();ctx.translate(player.x,player.y);if(player.inv>0&&Math.floor(t*20)%2===0)ctx.globalAlpha=.35;
+  ctx.fillStyle='#17252a';ctx.beginPath();ctx.ellipse(0,13,16,7,0,0,Math.PI*2);ctx.fill();ctx.fillStyle='#5d9b91';ctx.beginPath();ctx.arc(0,0,13,0,Math.PI*2);ctx.fill();ctx.fillStyle='#d9c18b';ctx.beginPath();ctx.arc(0,-5,9,0,Math.PI*2);ctx.fill();ctx.fillStyle='#2d3a38';ctx.fillRect(-11,-10,22,5);ctx.fillStyle='#3a4f49';ctx.fillRect(-7,8,14,10);ctx.restore();
+  if(player.attack>0){ctx.save();ctx.translate(player.x,player.y);ctx.strokeStyle='rgba(224,233,190,.9)';ctx.lineWidth=5;ctx.beginPath();ctx.arc(0,0,34,-.9*player.facing,.9*player.facing);ctx.stroke();ctx.restore()}
+  // boss
+  if(!boss.dead){ctx.save();ctx.translate(boss.x,boss.y);ctx.shadowBlur=20;ctx.shadowColor='#8e2d34';let squish=1+Math.sin(boss.phase*2)*.025;ctx.scale(squish,1/squish);
+   ctx.fillStyle='#2a1d1b';ctx.beginPath();ctx.ellipse(0,53,56,14,0,0,Math.PI*2);ctx.fill();
+   ctx.fillStyle=boss.hit>0?'#ffd0bd':'#8c2d38';ctx.beginPath();ctx.arc(-35,-8,30,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(35,-8,30,0,Math.PI*2);ctx.fill();
+   ctx.fillStyle=boss.hit>0?'#ffe1d2':'#b84a43';ctx.beginPath();ctx.ellipse(0,5,boss.r,52,0,0,Math.PI*2);ctx.fill();
+   // huge bulge
+   ctx.fillStyle='#77303a';ctx.beginPath();ctx.ellipse(0,38,38,58,0,0,Math.PI*2);ctx.fill();ctx.fillStyle='#cf6a55';ctx.beginPath();ctx.ellipse(-8,30,25,39,-.15,0,Math.PI*2);ctx.fill();ctx.fillStyle='#7e3b3d';ctx.beginPath();ctx.ellipse(13,42,18,48,.12,0,Math.PI*2);ctx.fill();
+   ctx.fillStyle='#e6d09a';ctx.beginPath();ctx.ellipse(-18,-7,9,12,0,0,Math.PI*2);ctx.ellipse(18,-7,9,12,0,0,Math.PI*2);ctx.fill();ctx.fillStyle='#171718';ctx.beginPath();ctx.arc(-18,-5,4,0,Math.PI*2);ctx.arc(18,-5,4,0,Math.PI*2);ctx.fill();ctx.restore()}
+  for(let s of shots){ctx.fillStyle='#e79061';ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#71313a';ctx.lineWidth=3;ctx.stroke()}
+  for(let p of particles){ctx.globalAlpha=Math.max(0,p.life/1.2);ctx.fillStyle=p.col;ctx.fillRect(p.x-3,p.y-3,6,6)}ctx.globalAlpha=1;
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+let last=performance.now();function loop(now){let dt=Math.min(.033,(now-last)/1000);last=now;update(dt);draw();requestAnimationFrame(loop)}requestAnimationFrame(loop);
+function showMessage(title,text){let m=document.getElementById('message');document.getElementById('msgTitle').textContent=title;document.getElementById('msgText').textContent=text;m.classList.add('show');}
+setTimeout(()=>{started=true;showMessage('THE GILDED MOUND','Find the key. Defeat the Bulb King.');setTimeout(()=>document.getElementById('message').classList.remove('show'),2200)},300);
+// touch controls
+let touchMove={x:0,y:0},padTouch=null;const dpad=document.getElementById('dpad'),stick=document.getElementById('stick');
+dpad.addEventListener('pointerdown',e=>{padTouch=e.pointerId;dpad.setPointerCapture(e.pointerId);movePad(e)});dpad.addEventListener('pointermove',e=>{if(e.pointerId===padTouch)movePad(e)});dpad.addEventListener('pointerup',()=>{padTouch=null;touchMove.x=0;touchMove.y=0;stick.style.transform=''});dpad.addEventListener('pointercancel',()=>{padTouch=null;touchMove.x=0;touchMove.y=0;stick.style.transform=''});
+function movePad(e){let r=dpad.getBoundingClientRect(),x=e.clientX-(r.left+r.width/2),y=e.clientY-(r.top+r.height/2),m=Math.hypot(x,y)||1,cap=38;x=x/m*Math.min(cap,m);y=y/m*Math.min(cap,m);stick.style.transform=`translate(${x}px,${y}px)`;touchMove.x=x/cap;touchMove.y=y/cap}
+document.getElementById('action').addEventListener('pointerdown',e=>{e.preventDefault();attack()});
+</script>
+</body>
+</html>
